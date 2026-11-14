@@ -86,20 +86,19 @@ class ColoringCanvasController extends ChangeNotifier {
   Uint32List get pixelBuffer => _pixelBuffer;
 
   double get completionProgress {
-    // TODO
-    return 0.0;
-    // int totalColorable = 0;
-    // int colored = 0;
-    // for (int i = 0; i < width * height; i++) {
-    //   if (contourMask[i] != 255) {
-    //     totalColorable++;
-    //     if (_pixelBuffer[i] != 0xFFFFFFFF) {
-    //       colored++;
-    //     }
-    //   }
-    // }
-    // if (totalColorable == 0) return 1.0;
-    // return (colored / totalColorable).clamp(0.0, 1.0);
+    int totalColorable = 0;
+    int colored = 0;
+    for (int i = 0; i < width * height; i++) {
+      if (contourMask[i] != 255 &&
+          palette[colorIndexMap[i]].toARGB32() != 0xFFFFFFFF) {
+        totalColorable++;
+        if (_pixelBuffer[i] != 0xFFFFFFFF) {
+          colored++;
+        }
+      }
+    }
+    if (totalColorable == 0) return 1.0;
+    return (colored / totalColorable).clamp(0.0, 1.0);
   }
 
   Uint8List generateCompositePng() {
@@ -279,7 +278,9 @@ class ColoringCanvasController extends ChangeNotifier {
     final cy = pos.dy.toInt();
 
     bool modified = false;
-    if (previousBrushPos == null) {
+    if (previousBrushPos == null ||
+        (cx - previousBrushPos!.dx.toInt()).abs() < strokeRadius.toInt() ||
+        (cy - previousBrushPos!.dy.toInt()).abs() < strokeRadius.toInt()) {
       modified = _applyBrushPoint(cx, cy);
     } else {
       modified = _applyBrushPoint(cx, cy);
@@ -299,7 +300,9 @@ class ColoringCanvasController extends ChangeNotifier {
     final y = pos.dy.toInt();
 
     bool modified = false;
-    if (previousBrushPos == null) {
+    if (previousBrushPos == null ||
+        (x - previousBrushPos!.dx.toInt()).abs() < strokeRadius.toInt() ||
+        (y - previousBrushPos!.dy.toInt()).abs() < strokeRadius.toInt()) {
       modified = _applyEraserPoint(x, y);
     } else {
       modified = _applyEraserPoint(x, y);
@@ -313,7 +316,6 @@ class ColoringCanvasController extends ChangeNotifier {
       notifyListeners();
     }
   }
-
 
   bool _applyBrushRectangle(int cx, int cy) {
     final r = strokeRadius.toInt();
@@ -389,7 +391,6 @@ class ColoringCanvasController extends ChangeNotifier {
 
     return modified;
   }
-
 
   bool _applyEraserRectangle(int cx, int cy) {
     final r = strokeRadius.toInt();
@@ -495,12 +496,11 @@ class ColoringCanvasController extends ChangeNotifier {
   bool erasePixel(int x, int y) {
     final idx = index(x, y);
 
-    if (contourMask[idx] == 255 ||
-        _pixelBuffer[idx] == 255) {
+    if (contourMask[idx] == 255 || _pixelBuffer[idx] == 255) {
       return false;
     }
 
-    final white =  Color.fromARGB(255, 255, 255, 255).toARGB32();
+    final white = Color.fromARGB(255, 255, 255, 255).toARGB32();
 
     _saveUndoState(x, y, _pixelBuffer[idx], white);
     _pixelBuffer[idx] = white;

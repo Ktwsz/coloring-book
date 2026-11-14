@@ -243,7 +243,7 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
     if (project == null || controller == null || !mounted) return;
 
     final progress = controller.completionProgress;
-    final isFinished = project.isFinished || (progress >= 0.95);
+    final isFinished = project.isFinished || (progress >= 0.99);
 
     final saved = await PaintingCollectionManager.instance.saveProject(
       id: project.id,
@@ -315,7 +315,7 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
         palette: _palette,
         pixelBuffer: _controller!.pixelBuffer,
         thumbnailPng: _controller!.generateCompositePng(),
-        isFinished: _controller!.completionProgress >= 0.95,
+        isFinished: _controller!.completionProgress >= 0.99,
         progress: _controller!.completionProgress,
       );
 
@@ -541,11 +541,14 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
                   'assets/icons/ink_eraser.svg',
                   width: 24,
                   height: 24,
+                  colorFilter: ColorFilter.mode(
+                    _controller!.currentTool == CanvasTool.eraser
+                        ? Theme.of(context).colorScheme.primary
+                        : Colors.grey,
+                    BlendMode.srcIn,
+                  ),
                 ),
                 tooltip: 'Eraser',
-                color: _controller!.currentTool == CanvasTool.eraser
-                    ? Theme.of(context).colorScheme.primary
-                    : Colors.grey,
                 onPressed: () {
                   setState(() => _controller!.currentTool = CanvasTool.eraser);
                 },

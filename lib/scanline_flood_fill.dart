@@ -18,7 +18,12 @@ class ScanlineFloodFill {
 
     final startIndex = startY * width + startX;
 
-    if (contourMask[startIndex] == 255 || colorIndexMap[startIndex] != fillIdx) return false;
+    if (contourMask[startIndex] == 255 ||
+        colorIndexMap[startIndex] != fillIdx) {
+      return false;
+    }
+
+    final visited = <int>{};
 
     final queue = Queue<(int, int)>();
     queue.add((startX, startY));
@@ -32,10 +37,21 @@ class ScanlineFloodFill {
           }
 
           int nx = x + dx;
-          int ny = y+dy;
-          if (nx < 0 || nx >= width || ny < 0 || ny >= height || !colorPixel(nx, ny)) {
+          int ny = y + dy;
+          if (nx < 0 || nx >= width || ny < 0 || ny >= height) {
             continue;
           }
+
+          final idx = ny * width + nx;
+
+          if (contourMask[idx] == 255 ||
+              colorIndexMap[idx] != fillIdx ||
+              visited.contains(idx)) {
+            continue;
+          }
+
+          visited.add(idx);
+          colorPixel(nx, ny);
 
           queue.add((nx, ny));
         }
