@@ -252,9 +252,6 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
     final controller = _controller;
     if (project == null || controller == null || !mounted) return;
 
-    final progress = controller.completionProgress;
-    final isFinished = project.isFinished || (progress >= 0.99);
-
     final saved = await PaintingCollectionManager.instance.saveProject(
       id: project.id,
       title: project.title,
@@ -265,8 +262,7 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
       palette: _palette,
       pixelBuffer: controller.pixelBuffer,
       thumbnailPng: controller.generateCompositePng(),
-      isFinished: isFinished,
-      progress: progress,
+      isFinished: project.isFinished,
     );
 
     if (mounted) {
@@ -325,8 +321,7 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
         palette: _palette,
         pixelBuffer: _controller!.pixelBuffer,
         thumbnailPng: _controller!.generateCompositePng(),
-        isFinished: _controller!.completionProgress >= 0.99,
-        progress: _controller!.completionProgress,
+        isFinished: false,
       );
 
       if (mounted) {

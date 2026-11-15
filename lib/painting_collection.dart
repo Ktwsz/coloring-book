@@ -11,7 +11,6 @@ class PaintingProject {
   final DateTime createdAt;
   DateTime updatedAt;
   bool isFinished;
-  double progress;
   final int width;
   final int height;
   final Uint8List contourMask;
@@ -26,7 +25,6 @@ class PaintingProject {
     required this.createdAt,
     required this.updatedAt,
     required this.isFinished,
-    required this.progress,
     required this.width,
     required this.height,
     required this.contourMask,
@@ -113,7 +111,6 @@ class PaintingCollectionManager extends ChangeNotifier {
               createdAt: DateTime.parse(json['createdAt'] as String),
               updatedAt: DateTime.parse(json['updatedAt'] as String),
               isFinished: json['isFinished'] as bool? ?? false,
-              progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
               width: json['width'] as int,
               height: json['height'] as int,
               contourMask: contourMask,
@@ -143,7 +140,6 @@ class PaintingCollectionManager extends ChangeNotifier {
     required Uint32List pixelBuffer,
     required Uint8List thumbnailPng,
     required bool isFinished,
-    required double progress,
   }) async {
     final now = DateTime.now();
     final projectId = id ?? 'doodle_${now.millisecondsSinceEpoch}';
@@ -158,7 +154,6 @@ class PaintingCollectionManager extends ChangeNotifier {
       createdAt: createdAt,
       updatedAt: now,
       isFinished: isFinished,
-      progress: progress,
       width: width,
       height: height,
       contourMask: contourMask,
@@ -183,7 +178,6 @@ class PaintingCollectionManager extends ChangeNotifier {
           'createdAt': createdAt.toIso8601String(),
           'updatedAt': now.toIso8601String(),
           'isFinished': isFinished,
-          'progress': progress,
           'width': width,
           'height': height,
           'palette': palette.map((c) => c.toARGB32()).toList(),
@@ -243,7 +237,6 @@ class PaintingCollectionManager extends ChangeNotifier {
       pixelBuffer: project.pixelBuffer,
       thumbnailPng: project.thumbnailPng,
       isFinished: project.isFinished,
-      progress: project.progress,
     );
   }
 
@@ -261,7 +254,6 @@ class PaintingCollectionManager extends ChangeNotifier {
       pixelBuffer: project.pixelBuffer,
       thumbnailPng: project.thumbnailPng,
       isFinished: project.isFinished,
-      progress: project.progress,
     );
   }
 }
@@ -406,8 +398,6 @@ class _PaintingGalleryScreenState extends State<PaintingGalleryScreen> {
   }
 
   Widget _buildProjectCard(PaintingProject project) {
-    final percent = (project.progress * 100).toInt();
-
     return Card(
       elevation: 2,
       clipBehavior: Clip.antiAlias,
@@ -471,31 +461,47 @@ class _PaintingGalleryScreenState extends State<PaintingGalleryScreen> {
                     children: [
                       Expanded(
                         child: Row(
-                          children: [
-                            Icon(
-                              project.isFinished
-                                  ? Icons.check_circle
-                                  : Icons.timelapse,
-                              size: 14,
-                              color: project.isFinished
-                                  ? Colors.green
-                                  : Colors.amber.shade800,
-                            ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: Text(
-                                project.isFinished ? 'Finished' : '$percent%',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: project.isFinished
-                                      ? Colors.green
-                                      : Colors.amber.shade900,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
+                          children: project.isFinished
+                              ? [
+                                  Icon(
+                                    Icons.check_circle,
+                                    size: 14,
+                                    color: Colors.green,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      project.isFinished
+                                          ? 'Finished'
+                                          : 'Finish: ',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: project.isFinished
+                                            ? Colors.green
+                                            : Colors.grey.shade600,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ]
+                              : [
+                                  Expanded(
+                                    child: Text(
+                                      project.isFinished
+                                          ? 'Finished'
+                                          : 'Finish: ',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: project.isFinished
+                                            ? Colors.green
+                                            : Colors.grey.shade600,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
                         ),
                       ),
                       Transform.scale(

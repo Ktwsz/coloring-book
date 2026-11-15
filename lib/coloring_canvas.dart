@@ -94,22 +94,6 @@ class ColoringCanvasController extends ChangeNotifier {
 
   Uint32List get pixelBuffer => _pixelBuffer;
 
-  double get completionProgress {
-    int totalColorable = 0;
-    int colored = 0;
-    for (int i = 0; i < width * height; i++) {
-      if (contourMask[i] != 255 &&
-          palette[colorIndexMap[i]].toARGB32() != 0xFFFFFFFF) {
-        totalColorable++;
-        if (_pixelBuffer[i] != 0xFFFFFFFF) {
-          colored++;
-        }
-      }
-    }
-    if (totalColorable == 0) return 1.0;
-    return (colored / totalColorable).clamp(0.0, 1.0);
-  }
-
   Uint8List generateCompositePng() {
     final image = img.Image(width: width, height: height);
     final ink = img.ColorRgba8(0, 0, 0, 255);
