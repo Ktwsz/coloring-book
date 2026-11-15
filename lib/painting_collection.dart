@@ -224,6 +224,29 @@ class PaintingCollectionManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> renameProject(String id, String newTitle) async {
+    final trimmed = newTitle.trim();
+    if (trimmed.isEmpty) return;
+
+    final index = _projects.indexWhere((p) => p.id == id);
+    if (index == -1) return;
+
+    final project = _projects[index];
+    await saveProject(
+      id: project.id,
+      title: trimmed,
+      width: project.width,
+      height: project.height,
+      contourMask: project.contourMask,
+      colorIndexMap: project.colorIndexMap,
+      palette: project.palette,
+      pixelBuffer: project.pixelBuffer,
+      thumbnailPng: project.thumbnailPng,
+      isFinished: project.isFinished,
+      progress: project.progress,
+    );
+  }
+
   Future<void> toggleFinished(PaintingProject project) async {
     project.isFinished = !project.isFinished;
     project.updatedAt = DateTime.now();
@@ -253,6 +276,45 @@ class PaintingGalleryScreen extends StatefulWidget {
 
 class _PaintingGalleryScreenState extends State<PaintingGalleryScreen> {
   int _filterIndex = 0; // 0: All, 1: In Progress, 2: Finished
+
+  Future<void> _showRenameDialog(PaintingProject project) async {
+    final textController = TextEditingController(text: project.title);
+
+    final newTitle = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Rename Painting'),
+        content: TextField(
+          controller: textController,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Painting Title',
+            border: OutlineInputBorder(),
+          ),
+          onSubmitted: (val) => Navigator.of(dialogCtx).pop(val),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(textController.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+
+    if (newTitle != null &&
+        newTitle.trim().isNotEmpty &&
+        newTitle.trim() != project.title) {
+      await PaintingCollectionManager.instance.renameProject(
+        project.id,
+        newTitle,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -383,13 +445,16 @@ class _PaintingGalleryScreenState extends State<PaintingGalleryScreen> {
                         padding: EdgeInsets.zero,
                         icon: const Icon(Icons.more_vert, size: 20),
                         onSelected: (val) {
-                          if (val == 'delete') {
+                          if (val == 'rename') {
+                            _showRenameDialog(project);
+                          } else if (val == 'delete') {
                             PaintingCollectionManager.instance.deleteProject(
                               project.id,
                             );
                           }
                         },
                         itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'rename', child: Text('Rename')),
                           PopupMenuItem(
                             value: 'delete',
                             child: Text(

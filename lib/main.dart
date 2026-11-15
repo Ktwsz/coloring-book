@@ -181,6 +181,16 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
 
     if (selected != null) {
       _loadProject(selected);
+    } else if (_activeProject != null) {
+      final updated = PaintingCollectionManager.instance.projects
+          .where((p) => p.id == _activeProject!.id)
+          .firstOrNull;
+
+      if (updated != null && updated.title != _activeProject!.title) {
+        setState(() {
+          _activeProject = updated;
+        });
+      }
     }
   }
 
@@ -403,7 +413,6 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
         ],
       ),
       body: _buildBody(),
-      bottomNavigationBar: _controller != null ? _buildControlBar() : null,
     );
   }
 
@@ -449,114 +458,182 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
       return const SizedBox.shrink();
     }
 
-    return Column(
+    return Stack(
       children: [
-        // Palette selector
-        _buildPaletteSelector(),
-        // Canvas area
-        Expanded(
+        Positioned.fill(
           child: Container(
             color: Colors.grey.shade200,
             child: InteractiveColoringCanvas(controller: _controller!),
           ),
         ),
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 16,
+          child: SafeArea(child: _buildFloatingToolbox()),
+        ),
       ],
     );
   }
 
-  Widget _buildPaletteSelector() {
+  Widget _buildFloatingToolbox() {
     return ListenableBuilder(
       listenable: _controller!,
       builder: (context, _) {
-        return Container(
-          height: 56,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          color: Colors.white,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: _palette.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 8),
-            itemBuilder: (context, index) {
-              final isSelected = _controller!.currentColorIdx == index;
+        final tool = _controller!.currentTool;
+        final showColors =
+            tool == CanvasTool.brush || tool == CanvasTool.bucket;
+        final showSizeSlider =
+            tool == CanvasTool.brush || tool == CanvasTool.eraser;
 
-              return GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _controller!.currentColorIdx = index;
-                  });
-                },
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: _palette[index],
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: isSelected ? Colors.black87 : Colors.black26,
-                      width: isSelected ? 3 : 1,
-                    ),
-                  ),
-                  child: isSelected
-                      ? const Icon(Icons.check, size: 20, color: Colors.white)
-                      : null,
-                ),
-              );
-            },
+        return Card(
+          elevation: 8,
+          shadowColor: Colors.black38,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          color: Theme.of(context).colorScheme.surface.withOpacity(0.95),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (showColors) ...[
+                  _buildPaletteSelector(),
+                  const Divider(height: 12),
+                ],
+                if (showSizeSlider) ...[
+                  _buildStrokeSizeSlider(),
+                  const Divider(height: 12),
+                ],
+                _buildToolButtons(),
+              ],
+            ),
           ),
         );
       },
     );
   }
 
-  Widget _buildControlBar() {
-    return ListenableBuilder(
-      listenable: _controller!,
-      builder: (context, _) {
-        return BottomAppBar(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.brush),
-                tooltip: 'Brush',
-                color: _controller!.currentTool == CanvasTool.brush
-                    ? Theme.of(context).colorScheme.primary
-                    : Colors.grey,
-                onPressed: () {
-                  setState(() => _controller!.currentTool = CanvasTool.brush);
-                },
-              ),
-              IconButton(
-                icon: const Icon(Icons.format_color_fill),
-                tooltip: 'Flood Fill Bucket',
-                color: _controller!.currentTool == CanvasTool.bucket
-                    ? Theme.of(context).colorScheme.primary
-                    : Colors.grey,
-                onPressed: () {
-                  setState(() => _controller!.currentTool = CanvasTool.bucket);
-                },
-              ),
-              IconButton(
-                icon: SvgPicture.asset(
-                  'assets/icons/ink_eraser.svg',
-                  width: 24,
-                  height: 24,
-                  colorFilter: ColorFilter.mode(
-                    _controller!.currentTool == CanvasTool.eraser
-                        ? Theme.of(context).colorScheme.primary
-                        : Colors.grey,
-                    BlendMode.srcIn,
-                  ),
-                ),
-                tooltip: 'Eraser',
-                onPressed: () {
-                  setState(() => _controller!.currentTool = CanvasTool.eraser);
-                },
-              ),
-            ],
+  Widget _buildStrokeSizeSlider() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      child: Row(
+        children: [
+          const Icon(Icons.circle, size: 8, color: Colors.grey),
+          Expanded(
+            child: Slider(
+              value: _controller!.strokeRadius.clamp(2.0, 40.0),
+              min: 2.0,
+              max: 40.0,
+              divisions: 19,
+              label: '${_controller!.strokeRadius.toInt()} px',
+              onChanged: (val) {
+                setState(() {
+                  _controller!.strokeRadius = val;
+                });
+              },
+            ),
           ),
-        );
-      },
+          const Icon(Icons.circle, size: 22, color: Colors.grey),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaletteSelector() {
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: _palette.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final isSelected = _controller!.currentColorIdx == index;
+
+          return GestureDetector(
+            onTap: () {
+              setState(() {
+                _controller!.currentColorIdx = index;
+              });
+            },
+            child: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: _palette[index],
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: isSelected ? Colors.black87 : Colors.black26,
+                  width: isSelected ? 3 : 1,
+                ),
+              ),
+              child: isSelected
+                  ? const Icon(Icons.check, size: 18, color: Colors.white)
+                  : null,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildToolButtons() {
+    final activeColor = Theme.of(context).colorScheme.primary;
+    final inactiveColor = Colors.grey.shade600;
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        IconButton(
+          icon: const Icon(Icons.brush),
+          tooltip: 'Brush',
+          color: _controller!.currentTool == CanvasTool.brush
+              ? activeColor
+              : inactiveColor,
+          onPressed: () {
+            setState(() => _controller!.currentTool = CanvasTool.brush);
+          },
+        ),
+        IconButton(
+          icon: const Icon(Icons.format_color_fill),
+          tooltip: 'Bucket',
+          color: _controller!.currentTool == CanvasTool.bucket
+              ? activeColor
+              : inactiveColor,
+          onPressed: () {
+            setState(() => _controller!.currentTool = CanvasTool.bucket);
+          },
+        ),
+        IconButton(
+          icon: SvgPicture.asset(
+            'assets/icons/ink_eraser.svg',
+            width: 24,
+            height: 24,
+            colorFilter: ColorFilter.mode(
+              _controller!.currentTool == CanvasTool.eraser
+                  ? activeColor
+                  : inactiveColor,
+              BlendMode.srcIn,
+            ),
+          ),
+          tooltip: 'Eraser',
+          onPressed: () {
+            setState(() => _controller!.currentTool = CanvasTool.eraser);
+          },
+        ),
+        IconButton(
+          icon: const Icon(Icons.back_hand),
+          tooltip: 'Hand',
+          color: _controller!.currentTool == CanvasTool.hand
+              ? activeColor
+              : inactiveColor,
+          onPressed: () {
+            setState(() => _controller!.currentTool = CanvasTool.hand);
+          },
+        ),
+      ],
     );
   }
 }

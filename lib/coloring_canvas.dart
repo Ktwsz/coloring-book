@@ -8,7 +8,7 @@ import 'package:image/image.dart' as img;
 
 import 'scanline_flood_fill.dart';
 
-enum CanvasTool { bucket, brush, eraser }
+enum CanvasTool { bucket, brush, eraser, hand }
 
 class ColoringCanvasController extends ChangeNotifier {
   final int width;
@@ -48,7 +48,16 @@ class ColoringCanvasController extends ChangeNotifier {
 
   CanvasTool currentTool = CanvasTool.brush;
   int currentColorIdx = 0;
-  double strokeRadius = 8.0;
+  double _strokeRadius = 8.0;
+
+  double get strokeRadius => _strokeRadius;
+
+  set strokeRadius(double value) {
+    if (_strokeRadius != value) {
+      _strokeRadius = value;
+      notifyListeners();
+    }
+  }
 
   ColoringCanvasController({
     required this.width,
@@ -191,7 +200,8 @@ class ColoringCanvasController extends ChangeNotifier {
     }
   }
 
-  void onPointerDown(Offset localPos) {
+  void onPointerDown(Offset localPos, bool isTap) {
+    if (currentTool == CanvasTool.hand) return;
     if (currentTool == CanvasTool.bucket) {
       if (strictSpotMatching && palette.isNotEmpty) {
         final x = localPos.dx.toInt().clamp(0, width - 1);
@@ -220,19 +230,19 @@ class ColoringCanvasController extends ChangeNotifier {
       }
       _undoStack.add(List.empty(growable: true));
       _redoStack.clear();
-      _applyBrush(localPos);
+      _applyBrush(localPos, isTap);
     } else {
       _undoStack.add(List.empty(growable: true));
       _redoStack.clear();
-      _applyEraser(localPos);
+      _applyEraser(localPos, isTap);
     }
   }
 
   void onPointerMove(Offset localPos) {
     if (currentTool == CanvasTool.brush) {
-      _applyBrush(localPos);
+      _applyBrush(localPos, false);
     } else if (currentTool == CanvasTool.eraser) {
-      _applyEraser(localPos);
+      _applyEraser(localPos, false);
     }
   }
 
@@ -273,7 +283,7 @@ class ColoringCanvasController extends ChangeNotifier {
     }
   }
 
-  void _applyBrush(Offset pos) {
+  void _applyBrush(Offset pos, bool isTap) {
     final cx = pos.dx.toInt();
     final cy = pos.dy.toInt();
 
@@ -287,7 +297,9 @@ class ColoringCanvasController extends ChangeNotifier {
       modified = _applyBrushRectangle(cx, cy) || modified;
     }
 
-    previousBrushPos = pos;
+    if (!isTap) {
+      previousBrushPos = pos;
+    }
 
     if (modified) {
       _rebuildRasterImage();
@@ -295,7 +307,7 @@ class ColoringCanvasController extends ChangeNotifier {
     }
   }
 
-  void _applyEraser(Offset pos) {
+  void _applyEraser(Offset pos, bool isTap) {
     final x = pos.dx.toInt();
     final y = pos.dy.toInt();
 
@@ -309,7 +321,9 @@ class ColoringCanvasController extends ChangeNotifier {
       modified = _applyEraserRectangle(x, y) || modified;
     }
 
-    previousBrushPos = pos;
+    if (!isTap) {
+      previousBrushPos = pos;
+    }
 
     if (modified) {
       _rebuildRasterImage();
@@ -623,38 +637,48 @@ class _InteractiveColoringCanvasState extends State<InteractiveColoringCanvas> {
     return ListenableBuilder(
       listenable: widget.controller,
       builder: (context, _) {
+        final isHand = widget.controller.currentTool == CanvasTool.hand;
+
         return InteractiveViewer(
           transformationController: _transformController,
-          boundaryMargin: const EdgeInsets.all(40),
-          minScale: 0.5,
-          maxScale: 6.0,
+          boundaryMargin: const EdgeInsets.all(double.infinity),
+          minScale: 0.2,
+          maxScale: 8.0,
           panEnabled: true,
           scaleEnabled: true,
-          child: Center(
+          child: Container(
+            color: Colors.transparent,
+            alignment: Alignment.center,
             child: AspectRatio(
               aspectRatio: widget.controller.width / widget.controller.height,
-              child: GestureDetector(
-                onTapDown: (details) => widget.controller.onPointerDown(
-                  _toCanvasCoordinates(details.globalPosition, context),
-                ),
-                onPanStart: (details) => widget.controller.onPointerDown(
-                  _toCanvasCoordinates(details.globalPosition, context),
-                ),
-                onPanUpdate: (details) => widget.controller.onPointerMove(
-                  _toCanvasCoordinates(details.globalPosition, context),
-                ),
-                onPanEnd: (_) => widget.controller.onPointerUp(),
-                child: CustomPaint(
-                  painter: DoodlePainter(
-                    paintLayer: widget.controller.renderedImage,
-                    underlightImage: widget.controller.underlightImage,
-                    showUnderlight: widget.controller.showUnderlight,
-                    underlightOpacity: widget.controller.underlightOpacity,
-                    contourMask: widget.controller.contourMask,
-                    canvasWidth: widget.controller.width,
-                    canvasHeight: widget.controller.height,
+              child: IgnorePointer(
+                ignoring: isHand,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (details) => widget.controller.onPointerDown(
+                    _toCanvasCoordinates(details.globalPosition, context),
+                    true,
                   ),
-                  size: Size.infinite,
+                  onPanStart: (details) => widget.controller.onPointerDown(
+                    _toCanvasCoordinates(details.globalPosition, context),
+                    false,
+                  ),
+                  onPanUpdate: (details) => widget.controller.onPointerMove(
+                    _toCanvasCoordinates(details.globalPosition, context),
+                  ),
+                  onPanEnd: (_) => widget.controller.onPointerUp(),
+                  child: CustomPaint(
+                    painter: DoodlePainter(
+                      paintLayer: widget.controller.renderedImage,
+                      underlightImage: widget.controller.underlightImage,
+                      showUnderlight: widget.controller.showUnderlight,
+                      underlightOpacity: widget.controller.underlightOpacity,
+                      contourMask: widget.controller.contourMask,
+                      canvasWidth: widget.controller.width,
+                      canvasHeight: widget.controller.height,
+                    ),
+                    size: Size.infinite,
+                  ),
                 ),
               ),
             ),
