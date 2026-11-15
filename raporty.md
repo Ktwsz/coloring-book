@@ -6,3 +6,6 @@ Funkcjonalność canvas, pędzel, gumka do mazanaia i fill bucket, zapisywanie k
 
 # Tydzień 3
 Bugfixy, małe poprawki
+
+# Tydzień 4
+Floating przybornik, narzędzie do poruszania się, usunięcie automatycznego licznika progressu
