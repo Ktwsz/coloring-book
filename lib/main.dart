@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
+import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 
 import 'coloring_canvas.dart';
@@ -11,6 +13,45 @@ import 'painting_collection.dart';
 
 void main() {
   runApp(const MainApp());
+}
+
+class _ThumbnailJob {
+  final int width;
+  final int height;
+  final Uint32List pixels;
+  final Uint8List contourMask;
+
+  const _ThumbnailJob(this.width, this.height, this.pixels, this.contourMask);
+}
+
+Uint8List _encodeThumbnail(_ThumbnailJob job) {
+  final pixels = job.pixels;
+  final mask = job.contourMask;
+  for (int i = 0; i < pixels.length; i++) {
+    if (mask[i] == 255) pixels[i] = 0xFF000000;
+  }
+
+  final image = img.Image.fromBytes(
+    width: job.width,
+    height: job.height,
+    bytes: pixels.buffer,
+    numChannels: 4,
+    order: img.ChannelOrder.bgra,
+  );
+
+  return img.encodePng(image);
+}
+
+Future<Uint8List> _generateThumbnailAsync(ColoringCanvasController c) {
+  return compute(
+    _encodeThumbnail,
+    _ThumbnailJob(
+      c.width,
+      c.height,
+      Uint32List.fromList(c.pixelBuffer),
+      c.contourMask,
+    ),
+  );
 }
 
 class MainApp extends StatelessWidget {
@@ -45,6 +86,8 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
   bool _strictSpotMatching = true;
   bool _showUnderlight = false;
   Timer? _autoSaveTimer;
+  bool _isSaving = false;
+  bool _saveQueued = false;
 
   @override
   void initState() {
@@ -55,15 +98,55 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
   @override
   void dispose() {
     _autoSaveTimer?.cancel();
+    _disposeController();
+    super.dispose();
+  }
+
+  void _disposeController() {
     _controller?.removeListener(_onCanvasChanged);
     _controller?.dispose();
-    super.dispose();
+    _controller = null;
+  }
+
+  void _onIncorrectColorSpot() {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Color mismatch! Put this color in its original spot.'),
+        duration: Duration(milliseconds: 1200),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  ColoringCanvasController _createController({
+    required int width,
+    required int height,
+    required Uint8List contourMask,
+    required Uint8List colorIndexMap,
+    required List<Color> palette,
+    Uint32List? initialPixelBuffer,
+  }) {
+    final controller = ColoringCanvasController(
+      width: width,
+      height: height,
+      contourMask: contourMask,
+      colorIndexMap: colorIndexMap,
+      palette: palette,
+      initialPixelBuffer: initialPixelBuffer,
+      strictSpotMatching: _strictSpotMatching,
+      showUnderlight: _showUnderlight,
+      onIncorrectColorSpot: _onIncorrectColorSpot,
+    );
+    controller.addListener(_onCanvasChanged);
+    return controller;
   }
 
   Future<void> _pickAndProcessImage(ImageSource source) async {
     try {
-      final picker = ImagePicker();
-      final pickedFile = await picker.pickImage(source: source);
+      final pickedFile = await ImagePicker().pickImage(source: source);
       if (pickedFile == null) return;
 
       final bytes = await pickedFile.readAsBytes();
@@ -117,37 +200,18 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
           maxDimension: 800,
           adaptiveWindowSize: 15,
           adaptiveConstant: 8,
-          paletteCount: 6,
         ),
       );
+      if (!mounted) return;
 
-      _controller?.removeListener(_onCanvasChanged);
-      _controller?.dispose();
-      _activeProject = null;
-      final controller = ColoringCanvasController(
+      _disposeController();
+      final controller = _createController(
         width: result.width,
         height: result.height,
         contourMask: result.contourMask,
         colorIndexMap: result.colorIndexMap,
         palette: result.suggestedPalette,
-        strictSpotMatching: _strictSpotMatching,
-        showUnderlight: _showUnderlight,
-        onIncorrectColorSpot: () {
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).clearSnackBars();
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Color mismatch! Put this color in its original spot.',
-              ),
-              duration: Duration(milliseconds: 1200),
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        },
       );
-
-      controller.addListener(_onCanvasChanged);
 
       setState(() {
         _controller = controller;
@@ -158,10 +222,9 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
         _isLoading = false;
       });
 
-      if (mounted) {
-        await _promptSaveToCollection();
-      }
+      await _promptSaveToCollection();
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = e.toString();
         _isLoading = false;
@@ -174,6 +237,7 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
       _autoSaveTimer?.cancel();
       await _performAutoSave();
     }
+    if (!mounted) return;
 
     final selected = await Navigator.of(context).push<PaintingProject>(
       MaterialPageRoute(builder: (_) => const PaintingGalleryScreen()),
@@ -196,33 +260,15 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
 
   void _loadProject(PaintingProject project) {
     _autoSaveTimer?.cancel();
-    _controller?.removeListener(_onCanvasChanged);
-    _controller?.dispose();
-    final controller = ColoringCanvasController(
+    _disposeController();
+    final controller = _createController(
       width: project.width,
       height: project.height,
       contourMask: project.contourMask,
       colorIndexMap: project.colorIndexMap,
       palette: project.palette,
       initialPixelBuffer: project.pixelBuffer,
-      strictSpotMatching: _strictSpotMatching,
-      showUnderlight: _showUnderlight,
-      onIncorrectColorSpot: () {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).clearSnackBars();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Color mismatch! Put this color in its original spot.',
-            ),
-            duration: Duration(milliseconds: 1200),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      },
     );
-
-    controller.addListener(_onCanvasChanged);
 
     setState(() {
       _activeProject = project;
@@ -242,31 +288,46 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
 
   void _scheduleAutoSave() {
     _autoSaveTimer?.cancel();
-    _autoSaveTimer = Timer(const Duration(milliseconds: 700), () {
-      _performAutoSave();
-    });
+    _autoSaveTimer = Timer(const Duration(milliseconds: 700), _performAutoSave);
   }
 
   Future<void> _performAutoSave() async {
+    if (_isSaving) {
+      _saveQueued = true;
+      return;
+    }
     final project = _activeProject;
     final controller = _controller;
     if (project == null || controller == null || !mounted) return;
 
-    final saved = await PaintingCollectionManager.instance.saveProject(
-      id: project.id,
-      title: project.title,
-      width: controller.width,
-      height: controller.height,
-      contourMask: controller.contourMask,
-      colorIndexMap: controller.colorIndexMap,
-      palette: _palette,
-      pixelBuffer: controller.pixelBuffer,
-      thumbnailPng: controller.generateCompositePng(),
-      isFinished: project.isFinished,
-    );
+    _isSaving = true;
+    try {
+      final pixelSnapshot = Uint32List.fromList(controller.pixelBuffer);
+      final thumbnail = await _generateThumbnailAsync(controller);
+      if (!mounted || !identical(controller, _controller)) return;
 
-    if (mounted) {
-      _activeProject = saved;
+      final saved = await PaintingCollectionManager.instance.saveProject(
+        id: project.id,
+        title: project.title,
+        width: controller.width,
+        height: controller.height,
+        contourMask: controller.contourMask,
+        colorIndexMap: controller.colorIndexMap,
+        palette: _palette,
+        pixelBuffer: pixelSnapshot,
+        thumbnailPng: thumbnail,
+        isFinished: project.isFinished,
+      );
+
+      if (mounted && _activeProject?.id == saved.id) {
+        _activeProject = saved;
+      }
+    } finally {
+      _isSaving = false;
+      if (_saveQueued) {
+        _saveQueued = false;
+        _scheduleAutoSave();
+      }
     }
   }
 
@@ -277,74 +338,81 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
         'Doodle #${PaintingCollectionManager.instance.projects.length + 1}';
     final nameController = TextEditingController(text: defaultTitle);
 
-    final shouldSave = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('Save to Collection'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Enter a title to add this painting to your collection:',
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: nameController,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: 'Painting Title'),
+    try {
+      final shouldSave = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogCtx) => AlertDialog(
+          title: const Text('Save to Collection'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter a title to add this painting to your collection:',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: nameController,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Painting Title'),
+              ),
+            ],
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              child: const Text('Save'),
             ),
           ],
         ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
+      );
 
-    if (shouldSave == true && mounted && _controller != null) {
-      final title = nameController.text.trim().isEmpty
-          ? defaultTitle
-          : nameController.text.trim();
+      final controller = _controller;
+      if (shouldSave != true || !mounted || controller == null) return;
+
+      final trimmed = nameController.text.trim();
+      final title = trimmed.isEmpty ? defaultTitle : trimmed;
+
+      final pixelSnapshot = Uint32List.fromList(controller.pixelBuffer);
+      final thumbnail = await _generateThumbnailAsync(controller);
+      if (!mounted || !identical(controller, _controller)) return;
 
       final saved = await PaintingCollectionManager.instance.saveProject(
         id: null,
         title: title,
-        width: _controller!.width,
-        height: _controller!.height,
-        contourMask: _controller!.contourMask,
-        colorIndexMap: _controller!.colorIndexMap,
+        width: controller.width,
+        height: controller.height,
+        contourMask: controller.contourMask,
+        colorIndexMap: controller.colorIndexMap,
         palette: _palette,
-        pixelBuffer: _controller!.pixelBuffer,
-        thumbnailPng: _controller!.generateCompositePng(),
+        pixelBuffer: pixelSnapshot,
+        thumbnailPng: thumbnail,
         isFinished: false,
       );
 
-      if (mounted) {
-        setState(() => _activeProject = saved);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Saved "$title" to collection. Changes are saved automatically.',
-            ),
-            duration: const Duration(seconds: 2),
+      if (!mounted) return;
+
+      setState(() => _activeProject = saved);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Saved "$title" to collection. Changes are saved automatically.',
           ),
-        );
-      }
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } finally {
+      nameController.dispose();
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final controller = _controller;
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          _activeProject == null ? 'DoodleColor' : _activeProject!.title,
-        ),
+        title: Text(_activeProject?.title ?? 'DoodleColor'),
         actions: [
           IconButton(
             icon: const Icon(Icons.collections_bookmark_outlined),
@@ -382,7 +450,7 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
             tooltip: 'Import image',
             onPressed: _isLoading ? null : _showImportSourceSheet,
           ),
-          if (_controller != null)
+          if (controller != null)
             ListenableBuilder(
               listenable: _controller!,
               builder: (context, _) => Row(
@@ -390,17 +458,17 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
                   IconButton(
                     icon: const Icon(Icons.undo),
                     tooltip: 'Undo',
-                    onPressed: _controller!.canUndo ? _controller!.undo : null,
+                    onPressed: controller.canUndo ? controller.undo : null,
                   ),
                   IconButton(
                     icon: const Icon(Icons.redo),
                     tooltip: 'Redo',
-                    onPressed: _controller!.canRedo ? _controller!.redo : null,
+                    onPressed: controller.canRedo ? controller.redo : null,
                   ),
                   IconButton(
                     icon: const Icon(Icons.refresh),
                     tooltip: 'Reset doodle',
-                    onPressed: _controller!.resetCanvas,
+                    onPressed: controller.resetCanvas,
                   ),
                 ],
               ),
@@ -449,68 +517,61 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
       );
     }
 
-    if (_controller == null) {
+    final controller = _controller;
+    if (controller == null) {
       return const SizedBox.shrink();
     }
 
     return Stack(
       children: [
         Positioned.fill(
-          child: Container(
+          child: ColoredBox(
             color: Colors.grey.shade200,
-            child: InteractiveColoringCanvas(controller: _controller!),
+            child: InteractiveColoringCanvas(controller: controller),
           ),
         ),
         Positioned(
           left: 16,
           right: 16,
           bottom: 16,
-          child: SafeArea(child: _buildFloatingToolbox()),
+          child: SafeArea(child: _buildFloatingToolbox(controller)),
         ),
       ],
     );
   }
 
-  Widget _buildFloatingToolbox() {
-    return ListenableBuilder(
-      listenable: _controller!,
-      builder: (context, _) {
-        final tool = _controller!.currentTool;
-        final showColors =
-            tool == CanvasTool.brush || tool == CanvasTool.bucket;
-        final showSizeSlider =
-            tool == CanvasTool.brush || tool == CanvasTool.eraser;
+  Widget _buildFloatingToolbox(ColoringCanvasController controller) {
+    final tool = controller.currentTool;
+    final showColors = tool == CanvasTool.brush || tool == CanvasTool.bucket;
+    final showSizeSlider =
+        tool == CanvasTool.brush || tool == CanvasTool.eraser;
 
-        return Card(
-          elevation: 8,
-          shadowColor: Colors.black38,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          color: Theme.of(context).colorScheme.surface.withOpacity(0.95),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (showColors) ...[
-                  _buildPaletteSelector(),
-                  const Divider(height: 12),
-                ],
-                if (showSizeSlider) ...[
-                  _buildStrokeSizeSlider(),
-                  const Divider(height: 12),
-                ],
-                _buildToolButtons(),
-              ],
-            ),
-          ),
-        );
-      },
+    return Card(
+      elevation: 8,
+      shadowColor: Colors.black38,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.95),
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showColors) ...[
+              _buildPaletteSelector(controller),
+              const Divider(height: 12),
+            ],
+            if (showSizeSlider) ...[
+              _buildStrokeSizeSlider(controller),
+              const Divider(height: 12),
+            ],
+            _buildToolButtons(controller),
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildStrokeSizeSlider() {
+  Widget _buildStrokeSizeSlider(ColoringCanvasController controller) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
       child: Row(
@@ -518,14 +579,14 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
           const Icon(Icons.circle, size: 8, color: Colors.grey),
           Expanded(
             child: Slider(
-              value: _controller!.strokeRadius.clamp(2.0, 40.0),
+              value: controller.strokeRadius.clamp(2.0, 40.0),
               min: 2.0,
               max: 40.0,
               divisions: 19,
-              label: '${_controller!.strokeRadius.toInt()} px',
+              label: '${controller.strokeRadius.toInt()} px',
               onChanged: (val) {
                 setState(() {
-                  _controller!.strokeRadius = val;
+                  controller.strokeRadius = val;
                 });
               },
             ),
@@ -536,21 +597,21 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
     );
   }
 
-  Widget _buildPaletteSelector() {
-    return Container(
+  Widget _buildPaletteSelector(ColoringCanvasController controller) {
+    return SizedBox(
       height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: ListView.separated(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         scrollDirection: Axis.horizontal,
         itemCount: _palette.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
-          final isSelected = _controller!.currentColorIdx == index;
+          final isSelected = controller.currentColorIdx == index;
 
           return GestureDetector(
             onTap: () {
               setState(() {
-                _controller!.currentColorIdx = index;
+                controller.currentColorIdx = index;
               });
             },
             child: Container(
@@ -574,9 +635,13 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
     );
   }
 
-  Widget _buildToolButtons() {
+  Widget _buildToolButtons(ColoringCanvasController controller) {
     final activeColor = Theme.of(context).colorScheme.primary;
     final inactiveColor = Colors.grey.shade600;
+    final current = controller.currentTool;
+
+    Color colorFor(CanvasTool t) => current == t ? activeColor : inactiveColor;
+    void select(CanvasTool t) => setState(() => controller.currentTool = t);
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -584,22 +649,14 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
         IconButton(
           icon: const Icon(Icons.brush),
           tooltip: 'Brush',
-          color: _controller!.currentTool == CanvasTool.brush
-              ? activeColor
-              : inactiveColor,
-          onPressed: () {
-            setState(() => _controller!.currentTool = CanvasTool.brush);
-          },
+          color: colorFor(CanvasTool.brush),
+          onPressed: () => select(CanvasTool.brush),
         ),
         IconButton(
           icon: const Icon(Icons.format_color_fill),
           tooltip: 'Bucket',
-          color: _controller!.currentTool == CanvasTool.bucket
-              ? activeColor
-              : inactiveColor,
-          onPressed: () {
-            setState(() => _controller!.currentTool = CanvasTool.bucket);
-          },
+          color: colorFor(CanvasTool.bucket),
+          onPressed: () => select(CanvasTool.bucket),
         ),
         IconButton(
           icon: SvgPicture.asset(
@@ -607,26 +664,18 @@ class _DoodleColoringScreenState extends State<DoodleColoringScreen> {
             width: 24,
             height: 24,
             colorFilter: ColorFilter.mode(
-              _controller!.currentTool == CanvasTool.eraser
-                  ? activeColor
-                  : inactiveColor,
+              colorFor(CanvasTool.eraser),
               BlendMode.srcIn,
             ),
           ),
           tooltip: 'Eraser',
-          onPressed: () {
-            setState(() => _controller!.currentTool = CanvasTool.eraser);
-          },
+          onPressed: () => select(CanvasTool.eraser),
         ),
         IconButton(
           icon: const Icon(Icons.back_hand),
           tooltip: 'Hand',
-          color: _controller!.currentTool == CanvasTool.hand
-              ? activeColor
-              : inactiveColor,
-          onPressed: () {
-            setState(() => _controller!.currentTool = CanvasTool.hand);
-          },
+          color: colorFor(CanvasTool.hand),
+          onPressed: () => select(CanvasTool.hand),
         ),
       ],
     );
